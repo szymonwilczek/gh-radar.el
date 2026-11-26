@@ -54,8 +54,8 @@ TIME defaults to the current time."
                               (gh-radar-process-fetch nil t)))))))
 
 (defun gh-radar-process--extract-nodes (connection type)
-  "Extract issue/PR node plists from CONNECTION hash-table for TYPE.
-TYPE is either `:issue' or `:pr'."
+  "Extract item node plists from CONNECTION hash-table for TYPE.
+TYPE is `:issue', `:pr', or `:discussion'."
   (when (hash-table-p connection)
     (let* ((nodes (gethash "nodes" connection))
            (node-list (if (vectorp nodes) (append nodes nil) nodes)))
@@ -73,6 +73,17 @@ TYPE is either `:issue' or `:pr'."
                          :author (or author-login "ghost")
                          :type type))))
              node-list)))))
+
+(defun gh-radar-process--parse-connection (repo-node field type)
+  "Parse GraphQL connection FIELD of TYPE from REPO-NODE hash-table.
+Returns plist (:count INT-OR-NIL :has-more BOOL :recent LIST)."
+  (let* ((conn (gethash field repo-node))
+         (cnt (when (hash-table-p conn) (gethash "totalCount" conn)))
+         (pi (when (hash-table-p conn) (gethash "pageInfo" conn)))
+         (has-more (when (hash-table-p pi)
+                     (eq (gethash "hasNextPage" pi) t)))
+         (recent (gh-radar-process--extract-nodes conn type)))
+    (list :count cnt :has-more has-more :recent recent)))
 
 (defun gh-radar-process--parse-response (raw-json alias-map)
   "Parse RAW-JSON string from GraphQL response using ALIAS-MAP.
@@ -101,40 +112,31 @@ Returns a list of repository metric plists."
                    (meta (cdr mapping))
                    (node (gethash alias data)))
               (when (hash-table-p node)
-                (let* ((issues-node (gethash "issues" node))
-                       (pr-node (gethash "pullRequests" node))
-                       (issues-cnt
-                        (when (hash-table-p issues-node)
-                          (gethash "totalCount" issues-node)))
-                       (pr-cnt
-                        (when (hash-table-p pr-node)
-                          (gethash "totalCount" pr-node)))
-                       (issues-pi
-                        (when (hash-table-p issues-node)
-                          (gethash "pageInfo" issues-node)))
-                       (pr-pi
-                        (when (hash-table-p pr-node)
-                          (gethash "pageInfo" pr-node)))
-                       (has-more-issues
-                        (when (hash-table-p issues-pi)
-                          (eq (gethash "hasNextPage" issues-pi) t)))
-                       (has-more-pr
-                        (when (hash-table-p pr-pi)
-                          (eq (gethash "hasNextPage" pr-pi) t)))
-                       (recent-issues
-                        (gh-radar-process--extract-nodes issues-node :issue))
-                       (recent-prs
-                        (gh-radar-process--extract-nodes pr-node :pr)))
+                (let* ((issues (gh-radar-process--parse-connection
+                                node "issues" :issue))
+                       (prs (gh-radar-process--parse-connection
+                             node "pullRequests" :pr))
+                       (discussions (gh-radar-process--parse-connection
+                                     node "discussions" :discussion))
+                       (has-more-issues (plist-get issues :has-more))
+                       (has-more-pr (plist-get prs :has-more))
+                       (has-more-disc (plist-get discussions :has-more)))
                   (push (list :repo (plist-get meta :repo)
                               :owner (plist-get meta :owner)
                               :name (plist-get meta :name)
-                              :issues issues-cnt
-                              :pr pr-cnt
+                              :issues (plist-get issues :count)
+                              :pr (plist-get prs :count)
+                              :discussions (plist-get discussions :count)
                               :has-more-issues has-more-issues
                               :has-more-prs has-more-pr
-                              :has-more (or has-more-issues has-more-pr)
-                              :recent-issues recent-issues
-                              :recent-prs recent-prs)
+                              :has-more-discussions has-more-disc
+                              :has-more (or has-more-issues
+                                            has-more-pr
+                                            has-more-disc)
+                              :recent-issues (plist-get issues :recent)
+                              :recent-prs (plist-get prs :recent)
+                              :recent-discussions
+                              (plist-get discussions :recent))
                         records))))))
         (nreverse records))
     (error

@@ -52,9 +52,16 @@
   (let* ((json (concat "{\"data\": {\"repo_0\": "
                        "{\"issues\": {\"totalCount\": 5, \"nodes\": []}, "
                        "\"pullRequests\": {\"totalCount\": 2, "
-                       "\"nodes\": []}}}}"))
+                       "\"nodes\": []}, "
+                       "\"discussions\": {\"totalCount\": 4, "
+                       "\"nodes\": [{\"number\": 9, "
+                       "\"title\": \"Welcome\", "
+                       "\"url\": \"https://github.com/o/r/discussions/9\", "
+                       "\"createdAt\": \"2026-10-01T10:00:00Z\", "
+                       "\"author\": {\"login\": \"bob\"}}]}}}}"))
          (alias-map '(("repo_0" . (:owner "o" :name "r" :repo "o/r"
-                                          :targets (:issues :pr))))))
+                                          :targets (:issues :pr
+                                                            :discussions))))))
     (let ((parsed (gh-radar-process--parse-response json alias-map)))
       (should (= (length parsed) 1))
       (let ((record (car parsed)))
@@ -62,7 +69,13 @@
         (should (equal (plist-get record :owner) "o"))
         (should (equal (plist-get record :name) "r"))
         (should (= (plist-get record :issues) 5))
-        (should (= (plist-get record :pr) 2))))))
+        (should (= (plist-get record :pr) 2))
+        (should (= (plist-get record :discussions) 4))
+        (let ((recent-d (plist-get record :recent-discussions)))
+          (should (= (length recent-d) 1))
+          (should (eq (plist-get (car recent-d) :type) :discussion))
+          (should (= (plist-get (car recent-d) :number) 9))
+          (should (equal (plist-get (car recent-d) :author) "bob")))))))
 
 (ert-deftest gh-radar-process-test-parse-response-malformed ()
   "Test parsing malformed JSON string returns nil gracefully."
@@ -103,6 +116,20 @@
       (let ((rec (car parsed)))
         (should (eq (plist-get rec :has-more-issues) t))
         (should (eq (plist-get rec :has-more-prs) nil))
+        (should (eq (plist-get rec :has-more-discussions) nil))
+        (should (eq (plist-get rec :has-more) t))))))
+
+(ert-deftest gh-radar-process-test-parse-discussions-page-info ()
+  "Test parsing pageInfo hasNextPage for discussions sets :has-more."
+  (let* ((json (concat "{\"data\": {\"repo_0\": "
+                       "{\"discussions\": {\"totalCount\": 12, "
+                       "\"pageInfo\": {\"hasNextPage\": true}, "
+                       "\"nodes\": []}}}}"))
+         (alias-map '(("repo_0" . (:owner "o" :name "r" :repo "o/r")))))
+    (let ((parsed (gh-radar-process--parse-response json alias-map)))
+      (should (= (length parsed) 1))
+      (let ((rec (car parsed)))
+        (should (eq (plist-get rec :has-more-discussions) t))
         (should (eq (plist-get rec :has-more) t))))))
 
 (ert-deftest gh-radar-process-test-cancellation-flag ()
