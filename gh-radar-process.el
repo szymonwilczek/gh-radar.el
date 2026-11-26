@@ -158,7 +158,10 @@ Calls optional CALLBACK with updated state data on completion."
     nil)
   (unless (and gh-radar-process--current
                (process-live-p gh-radar-process--current))
-    (if-let* ((built (gh-radar-query-build gh-radar-repos)))
+    (if-let* ((repos (if (fboundp 'gh-radar-cache-active-repos)
+                         (gh-radar-cache-active-repos)
+                       gh-radar-repos))
+              (built (gh-radar-query-build repos)))
         (let* ((default-directory (expand-file-name "~/"))
                (query-str (car built))
                (alias-map (cdr built))
@@ -339,7 +342,9 @@ Calls optional CALLBACK with state data when all fetches complete."
     (when gh-radar-track-notifications
       (setq pending (1+ pending))
       (gh-radar-process-fetch-notifications on-complete force))
-    (when gh-radar-repos
+    (when (if (fboundp 'gh-radar-cache-active-repos)
+              (gh-radar-cache-active-repos)
+            gh-radar-repos)
       (setq pending (1+ pending))
       (gh-radar-process-fetch-repos on-complete force))
     (when (and (zerop pending) callback)

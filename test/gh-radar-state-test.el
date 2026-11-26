@@ -204,5 +204,27 @@
       (when (file-exists-p tmp)
         (delete-file tmp)))))
 
+(ert-deftest gh-radar-state-test-load-preserves-custom-defaults ()
+  "Test loading empty or stale cache preserves custom Emacs config."
+  (let* ((tmp (make-temp-file "gh-radar-state-test" nil ".eld"))
+         (gh-radar-cache-file tmp)
+         (gh-radar-cache--data nil)
+         (gh-radar-state-data nil)
+         (gh-radar-track-notifications nil)
+         (gh-radar-count-display 'only-new)
+         (gh-radar-repos '(("custom/repo" "issues"))))
+    (unwind-protect
+        (progn
+          (gh-radar-cache-save '(:version 1 :settings nil
+                                          :repos (("stale/repo" "pr"))
+                                          :items nil))
+          (setq gh-radar-cache--data nil)
+          (gh-radar-state-load-cache)
+          (should-not gh-radar-track-notifications)
+          (should (eq gh-radar-count-display 'only-new))
+          (should (equal gh-radar-repos '(("custom/repo" "issues")))))
+      (when (file-exists-p tmp)
+        (delete-file tmp)))))
+
 (provide 'gh-radar-state-test)
 ;;; gh-radar-state-test.el ends here

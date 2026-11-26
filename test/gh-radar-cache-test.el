@@ -15,6 +15,7 @@
   "Test cache normalization for nil, legacy, and standard plists."
   (let ((empty (gh-radar-cache--normalize nil)))
     (should (eq (plist-get empty :version) 1))
+    (should-not (plist-get empty :settings))
     (should-not (plist-get empty :repos))
     (should-not (plist-get empty :items)))
   (let ((std (gh-radar-cache--normalize
@@ -56,10 +57,15 @@
           (should (= (length (gh-radar-cache-get-repos)) 2))
           (should (equal (cdr (assoc "user/repo1" (gh-radar-cache-get-repos)))
                          '("pr")))
-          ;; remove repo
+          ;; remove repo also updates gh-radar-repos
           (gh-radar-cache-remove-repo "user/repo2")
           (should (= (length (gh-radar-cache-get-repos)) 1))
           (should-not (assoc "user/repo2" (gh-radar-cache-get-repos)))
+          (should-not (assoc "user/repo2" gh-radar-repos))
+          ;; active-repos prefers gh-radar-repos over stale cache
+          (let ((gh-radar-repos '(("custom/repo" "issues"))))
+            (should (equal (gh-radar-cache-active-repos)
+                           '(("custom/repo" "issues")))))
           ;; default targets include discussions
           (gh-radar-cache-add-repo "user/repo3")
           (should (equal (cdr (assoc "user/repo3" (gh-radar-cache-get-repos)))

@@ -311,9 +311,9 @@
 
 (defun gh-radar-dashboard--configured-repos ()
   "Return configured repository entries list."
-  (or (when (fboundp 'gh-radar-cache-get-repos)
-        (gh-radar-cache-get-repos))
-      gh-radar-repos))
+  (if (fboundp 'gh-radar-cache-active-repos)
+      (gh-radar-cache-active-repos)
+    gh-radar-repos))
 
 (defun gh-radar-dashboard--repo-tracks-p (repo target)
   "Return non-nil if REPO tracks TARGET (defaults to t if unlisted)."

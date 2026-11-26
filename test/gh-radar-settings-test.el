@@ -16,6 +16,7 @@
   (let* ((tmp (make-temp-file "gh-radar-settings-test" nil ".eld"))
          (gh-radar-cache-file tmp)
          (gh-radar-cache--data nil)
+         (gh-radar-repos nil)
          (buf (get-buffer-create "*gh-radar-test-settings*")))
     (unwind-protect
         (with-current-buffer buf
@@ -192,6 +193,29 @@
           (should (= (plist-get (gh-radar-state-get "other/repo")
                                 :new-discussions)
                      0)))
+      (when (buffer-live-p buf)
+        (kill-buffer buf))
+      (when (file-exists-p tmp)
+        (delete-file tmp)))))
+
+(ert-deftest gh-radar-settings-test-render-defcustom-fallback ()
+  "Test settings buffer reflects Emacs defcustom values when cache is empty."
+  (let* ((tmp (make-temp-file "gh-radar-settings-test" nil ".eld"))
+         (gh-radar-cache-file tmp)
+         (gh-radar-cache--data nil)
+         (gh-radar-track-notifications nil)
+         (gh-radar-count-display 'only-new)
+         (gh-radar-repos '(("custom/repo" "issues")))
+         (buf (get-buffer-create "*gh-radar-test-settings*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (gh-radar-settings-mode)
+          (gh-radar-settings-render buf)
+          (let ((content (buffer-string)))
+            (should (string-match-p "Configured Repositories (1)" content))
+            (should (string-match-p "custom/repo" content))
+            (should (string-match-p "\\[ DISABLED \\]" content))
+            (should (string-match-p "\\[ ONLY NEW (\\+Delta) \\]" content))))
       (when (buffer-live-p buf)
         (kill-buffer buf))
       (when (file-exists-p tmp)

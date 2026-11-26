@@ -36,7 +36,7 @@
 (defun gh-radar-start-timer ()
   "Start or restart the periodic background fetch timer."
   (gh-radar-stop-timer)
-  (when (and (or gh-radar-repos gh-radar-track-notifications)
+  (when (and (or (gh-radar-cache-active-repos) gh-radar-track-notifications)
              (> gh-radar-interval 0))
     (setq gh-radar--idle-timer
           (run-with-idle-timer 1.5 nil #'gh-radar-process-fetch))
@@ -82,9 +82,9 @@
 (defun gh-radar-browse ()
   "Select a monitored repository and open its tracker page in browser."
   (interactive)
-  (let ((repos (or (when (fboundp 'gh-radar-cache-get-repos)
-                     (gh-radar-cache-get-repos))
-                   gh-radar-repos)))
+  (let ((repos (if (fboundp 'gh-radar-cache-active-repos)
+                   (gh-radar-cache-active-repos)
+                 gh-radar-repos)))
     (unless repos
       (user-error
        "No repositories configured in `gh-radar-repos` or disk cache"))

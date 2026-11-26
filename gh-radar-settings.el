@@ -123,7 +123,8 @@
 
 (defun gh-radar-settings--insert-notifications ()
   "Insert notifications tracking toggle row."
-  (let* ((enabled (gh-radar-cache-get-setting :track-notifications t))
+  (let* ((enabled (gh-radar-cache-get-setting
+                   :track-notifications gh-radar-track-notifications))
          (beg (point)))
     (insert "  "
             (propertize "General Settings"
@@ -141,7 +142,8 @@
 
 (defun gh-radar-settings--insert-count-display ()
   "Insert count display mode toggle row."
-  (let* ((mode (gh-radar-cache-get-setting :count-display 'all))
+  (let* ((mode (gh-radar-cache-get-setting
+                :count-display gh-radar-count-display))
          (is-new (memq mode '(new only-new)))
          (beg (point)))
     (insert "    [c]  "
@@ -257,7 +259,7 @@
 
 (defun gh-radar-settings--insert-repos ()
   "Insert repository configuration entries."
-  (let* ((repos (gh-radar-cache-get-repos))
+  (let* ((repos (gh-radar-cache-active-repos))
          (width (if (fboundp 'gh-radar-dashboard-width)
                     (gh-radar-dashboard-width)
                   76)))
@@ -341,7 +343,7 @@
     (unless (string-match-p "^[^/ \t\n\r]+/[^/ \t\n\r]+$" cleaned)
       (user-error
        "Invalid repository format '%s'. Must be 'owner/name'" cleaned))
-    (when (assoc cleaned (gh-radar-cache-get-repos))
+    (when (assoc cleaned (gh-radar-cache-active-repos))
       (user-error "Repository '%s' is already configured" cleaned))
     (message "[gh-radar] Verifying repository %s on GitHub..." cleaned)
     (let* ((output (with-temp-buffer
@@ -389,7 +391,7 @@
       (if (eq (nth 2 row) :repo)
           (let ((repo (nth 3 row)))
             (gh-radar-cache-toggle-target repo target)
-            (let* ((entry (assoc repo (gh-radar-cache-get-repos)))
+            (let* ((entry (assoc repo (gh-radar-cache-active-repos)))
                    (enabled (gh-radar-repo-tracks-p (cdr entry) target)))
               (unless enabled
                 (gh-radar-state-clear-target-unread repo target))
@@ -418,7 +420,8 @@
 (defun gh-radar-settings-toggle-notifications ()
   "Toggle GitHub notifications inbox tracking."
   (interactive)
-  (let* ((cur (gh-radar-cache-get-setting :track-notifications t))
+  (let* ((cur (gh-radar-cache-get-setting
+               :track-notifications gh-radar-track-notifications))
          (new (not cur)))
     (gh-radar-cache-set-setting :track-notifications new)
     (gh-radar-settings-render)
@@ -431,7 +434,8 @@
 (defun gh-radar-settings-toggle-count-display ()
   "Toggle between displaying all counts vs only new delta counts."
   (interactive)
-  (let* ((cur (gh-radar-cache-get-setting :count-display 'all))
+  (let* ((cur (gh-radar-cache-get-setting
+               :count-display gh-radar-count-display))
          (new (if (memq cur '(new only-new)) 'all 'only-new)))
     (gh-radar-cache-set-setting :count-display new)
     (gh-radar-settings-render)

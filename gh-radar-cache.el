@@ -25,22 +25,13 @@
   "Normalize RAW loaded data into standard plist format."
   (cond
    ((null raw)
-    (list :version 1
-          :settings (list :track-notifications t :count-display 'all)
-          :repos nil
-          :items nil))
+    (list :version 1 :settings nil :repos nil :items nil))
    ((and (consp raw) (keywordp (car raw)))
     raw)
    ((consp raw)
-    (list :version 1
-          :settings (list :track-notifications t :count-display 'all)
-          :repos nil
-          :items raw))
+    (list :version 1 :settings nil :repos nil :items raw))
    (t
-    (list :version 1
-          :settings (list :track-notifications t :count-display 'all)
-          :repos nil
-          :items nil))))
+    (list :version 1 :settings nil :repos nil :items nil))))
 
 (defun gh-radar-cache-load ()
   "Load persisted radar configuration and state from `gh-radar-cache-file`.
@@ -87,6 +78,11 @@ Returns the normalized cache plist."
   "Return configured repositories list from cache."
   (plist-get (gh-radar-cache--get-data) :repos))
 
+(defun gh-radar-cache-active-repos ()
+  "Return active repository list, preferring `gh-radar-repos' over cache."
+  (or (bound-and-true-p gh-radar-repos)
+      (gh-radar-cache-get-repos)))
+
 (defun gh-radar-cache-set-repos (repos)
   "Set configured REPOS list in cache and persist to disk."
   (let ((data (gh-radar-cache--get-data)))
@@ -97,7 +93,7 @@ Returns the normalized cache plist."
 
 (defun gh-radar-cache-add-repo (repo-name &optional targets)
   "Add or update REPO-NAME with TARGETS in cache."
-  (let* ((repos (copy-sequence (gh-radar-cache-get-repos)))
+  (let* ((repos (copy-sequence (gh-radar-cache-active-repos)))
          (existing (assoc repo-name repos))
          (tgs (or targets '("issues" "pr" "discussions"))))
     (if existing
@@ -108,13 +104,15 @@ Returns the normalized cache plist."
 (defun gh-radar-cache-remove-repo (repo-name)
   "Remove REPO-NAME from configured repositories and cached items."
   (let* ((repos (cl-remove-if (lambda (r) (string= (car r) repo-name))
-                              (gh-radar-cache-get-repos)))
+                              (gh-radar-cache-active-repos)))
          (items (cl-remove-if (lambda (i) (string= (car i) repo-name))
                               (plist-get (gh-radar-cache--get-data) :items)))
          (data (gh-radar-cache--get-data)))
     (setq data (plist-put data :repos repos))
     (setq data (plist-put data :items items))
     (setq gh-radar-cache--data data)
+    (when (boundp 'gh-radar-repos)
+      (setq gh-radar-repos repos))
     (gh-radar-cache-save)))
 
 (defun gh-radar-cache--target-string (norm)
@@ -126,7 +124,7 @@ Returns the normalized cache plist."
 
 (defun gh-radar-cache-toggle-target (repo-name target)
   "Toggle TARGET (\"issues\", \"pr\", or \"discussions\") for REPO-NAME."
-  (let* ((repos (copy-sequence (gh-radar-cache-get-repos)))
+  (let* ((repos (copy-sequence (gh-radar-cache-active-repos)))
          (entry (assoc repo-name repos))
          (norm (gh-radar-normalize-target target)))
     (when (and entry norm (not (eq norm :none)))

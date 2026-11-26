@@ -54,7 +54,9 @@ Each function is called with the full `gh-radar-state-data` alist.")
   "Initialize `gh-radar-state-data`, repos, and settings from disk cache."
   (when-let* ((cached (gh-radar-cache-load)))
     (when-let* ((repos (plist-get cached :repos)))
-      (setq gh-radar-repos repos))
+      (unless (or (bound-and-true-p gh-radar-repos)
+                  (get 'gh-radar-repos 'saved-value))
+        (setq gh-radar-repos repos)))
     (let ((notif
            (gh-radar-cache-get-setting :track-notifications :unspecified)))
       (unless (eq notif :unspecified)
@@ -187,8 +189,7 @@ Returns (LAST-SEEN UNREAD-LIST NEWLY-DETECTED)."
              (cur-issues (or raw-issues 0))
              (cur-prs (or raw-prs 0))
              (cur-disc (or raw-disc 0))
-             (repo-entry (assoc repo (or (gh-radar-cache-get-repos)
-                                         gh-radar-repos)))
+             (repo-entry (assoc repo (gh-radar-cache-active-repos)))
              (track-issues
               (or (null repo-entry)
                   (gh-radar-repo-tracks-p (cdr repo-entry) :issues)))
