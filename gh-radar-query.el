@@ -10,30 +10,37 @@
 ;;; Code:
 
 (require 'subr-x)
+(require 'gh-radar-config)
 
 (defun gh-radar-query--parse-target (target)
-  "Normalize TARGET string or symbol into :issues or :pr."
-  (let ((s (downcase (if (symbolp target) (symbol-name target) target))))
-    (cond
-     ((or (string= s "issues") (string= s ":issues")) :issues)
-     ((or (string= s "pr") (string= s ":pr") (string= s "pulls")) :pr)
-     (t nil))))
+  "Normalize TARGET string or symbol into :issues, :pr, or :discussions."
+  (let ((norm (gh-radar-normalize-target target)))
+    (unless (eq norm :none)
+      norm)))
 
 (defun gh-radar-query--parse-repo-entry (entry)
   "Parse ENTRY into (OWNER NAME TARGETS-LIST)."
   (let* ((repo-spec (car entry))
-         (parts (split-string (string-trim repo-spec) "/"))
-         (targets (delq nil (mapcar #'gh-radar-query--parse-target
-                                    (cdr entry)))))
+         (parts (split-string (string-trim repo-spec) "/")))
     (when (and (= (length parts) 2)
                (not (string-empty-p (car parts)))
                (not (string-empty-p (cadr parts))))
-      (list (car parts) (cadr parts) (or targets '(:issues :pr))))))
+      (list (car parts) (cadr parts)
+            (gh-radar-repo-targets (cdr entry))))))
 
 (defcustom gh-radar-recent-items-limit 10
-  "Number of recent issues and pull requests to fetch per repository."
+  "Number of recent issues, PRs, and discussions to fetch per repository."
   :type 'integer
   :group 'gh-radar)
+
+(defun gh-radar-query--connection-field (field limit)
+  "Build a GraphQL connection sub-query for FIELD with LIMIT."
+  (format (concat "%s(states: OPEN, first: %d, "
+                  "orderBy: {field: CREATED_AT, direction: DESC}) "
+                  "{ totalCount pageInfo { hasNextPage } "
+                  "nodes { number title url createdAt "
+                  "author { login } } }")
+          field limit))
 
 (defun gh-radar-query-build (repos)
   "Generate a consolidated GraphQL query string and alias map for REPOS list.
@@ -50,22 +57,12 @@ Returns a cons cell (QUERY-STRING . ALIAS-MAP)."
                (alias (format "repo_%d" index))
                (parts nil))
           (when (memq :issues targets)
-            (push (format
-                   (concat "issues(states: OPEN, first: %d, "
-                           "orderBy: {field: CREATED_AT, direction: DESC}) "
-                           "{ totalCount pageInfo { hasNextPage } "
-                           "nodes { number title url createdAt "
-                           "author { login } } }")
-                   limit)
-                  parts))
+            (push (gh-radar-query--connection-field "issues" limit) parts))
           (when (memq :pr targets)
-            (push (format
-                   (concat "pullRequests(states: OPEN, first: %d, "
-                           "orderBy: {field: CREATED_AT, direction: DESC}) "
-                           "{ totalCount pageInfo { hasNextPage } "
-                           "nodes { number title url createdAt "
-                           "author { login } } }")
-                   limit)
+            (push (gh-radar-query--connection-field "pullRequests" limit)
+                  parts))
+          (when (memq :discussions targets)
+            (push (gh-radar-query--connection-field "discussions" limit)
                   parts))
           (when parts
             (push (format "%s: repository(owner: \"%s\", name: \"%s\") { %s }"
