@@ -5,10 +5,12 @@
 ;; License: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Renders mode-line segments with GitHub issue and PR metrics.
+;; Renders mode-line segments with GitHub issue, PR, and discussion metrics.
 
 ;;; Code:
 
+(require 'cl-lib)
+(require 'subr-x)
 (require 'gh-radar-config)
 (require 'gh-radar-cache)
 (require 'gh-radar-state)
@@ -21,30 +23,30 @@
   "Resolve nerd-icon NAME or return FALLBACK string."
   (gh-radar-resolve-icon name fallback))
 
+(defun gh-radar-modeline--entry-tracks-p (targets target)
+  "Return non-nil if repo TARGETS enables TARGET."
+  (gh-radar-repo-tracks-p targets target))
+
 (defun gh-radar-modeline--target-enabled-p (target)
-  "Return non-nil if TARGET (\"issues\" or \"pr\") is enabled in any repo."
-  (let* ((str-target (if (symbolp target) (symbol-name target) target))
-         (sym-target (intern (if (string-prefix-p ":" str-target)
-                                 (substring str-target 1)
-                               str-target)))
-         (colon-sym-target (intern (concat ":" (symbol-name sym-target))))
-         (repos (or (when (fboundp 'gh-radar-cache-get-repos)
-                      (gh-radar-cache-get-repos))
-                    gh-radar-repos)))
+  "Return non-nil if TARGET is enabled in any monitored repository.
+TARGET can be \"issues\", \"pr\", \"discussions\", or a symbol."
+  (let ((repos (or (when (fboundp 'gh-radar-cache-get-repos)
+                     (gh-radar-cache-get-repos))
+                   gh-radar-repos)))
     (cl-some (lambda (entry)
-               (let ((targets (cdr entry)))
-                 (or (member (symbol-name sym-target) targets)
-                     (member sym-target targets)
-                     (member colon-sym-target targets))))
+               (gh-radar-repo-tracks-p (cdr entry) target))
              repos)))
 
 (defun gh-radar-modeline--repo-totals ()
-  "Compute total issues, PRs, and new counts across repositories.
-Returns a plist `(:issues I :prs P :new-issues NI :new-prs NP)'."
+  "Compute total issues, PRs, discussions, and new counts across repos.
+Returns a plist with :issues, :prs, :discussions, :new-issues,
+:new-prs, and :new-discussions."
   (let ((tot-issues 0)
         (tot-prs 0)
+        (tot-disc 0)
         (tot-new-issues 0)
         (tot-new-prs 0)
+        (tot-new-disc 0)
         (repos (or (when (fboundp 'gh-radar-cache-get-repos)
                      (gh-radar-cache-get-repos))
                    gh-radar-repos)))
@@ -54,12 +56,13 @@ Returns a plist `(:issues I :prs P :new-issues NI :new-prs NP)'."
              (targets (cdr entry))
              (track-issues
               (or (null entry)
-                  (member "issues" targets)
-                  (memq :issues targets)))
+                  (gh-radar-modeline--entry-tracks-p targets 'issues)))
              (track-prs
               (or (null entry)
-                  (member "pr" targets)
-                  (memq :pr targets)))
+                  (gh-radar-modeline--entry-tracks-p targets 'pr)))
+             (track-disc
+              (or (null entry)
+                  (gh-radar-modeline--entry-tracks-p targets 'discussions)))
              (data (cdr item)))
         (when track-issues
           (setq tot-issues (+ tot-issues (or (plist-get data :issues) 0)))
@@ -67,22 +70,29 @@ Returns a plist `(:issues I :prs P :new-issues NI :new-prs NP)'."
                 (+ tot-new-issues (or (plist-get data :new-issues) 0))))
         (when track-prs
           (setq tot-prs (+ tot-prs (or (plist-get data :pr) 0)))
-          (setq tot-new-prs (+ tot-new-prs (or (plist-get data :new-pr) 0))))))
+          (setq tot-new-prs (+ tot-new-prs (or (plist-get data :new-pr) 0))))
+        (when track-disc
+          (setq tot-disc (+ tot-disc (or (plist-get data :discussions) 0)))
+          (setq tot-new-disc
+                (+ tot-new-disc (or (plist-get data :new-discussions) 0))))))
     (list :issues tot-issues
           :prs tot-prs
+          :discussions tot-disc
           :new-issues tot-new-issues
-          :new-prs tot-new-prs)))
+          :new-prs tot-new-prs
+          :new-discussions tot-new-disc)))
 
 (defun gh-radar-modeline--show-icon-p (type)
   "Check if icon for TYPE should be displayed.
-TYPE can be `:inbox', `:issue', `:pr', or `:bell'."
+TYPE can be `:inbox', `:issue', `:pr', `:discussion', or `:bell'."
   (if (eq type :bell)
       gh-radar-show-bell-icon
     (and (if (boundp 'gh-radar-modeline-icons)
              (let ((sym (pcase type
                           (:inbox 'inbox)
                           (:issue 'issues)
-                          (:pr 'pr))))
+                          (:pr 'pr)
+                          (:discussion 'discussions))))
                (or (memq sym gh-radar-modeline-icons)
                    (memq type gh-radar-modeline-icons)))
            t)
@@ -90,11 +100,12 @@ TYPE can be `:inbox', `:issue', `:pr', or `:bell'."
            (:inbox gh-radar-show-inbox-icon)
            (:issue gh-radar-show-issue-icon)
            (:pr gh-radar-show-pr-icon)
+           (:discussion gh-radar-show-discussion-icon)
            (_ t)))))
 
 (defun gh-radar-modeline--hide-zero-p (type count)
   "Return non-nil if segment TYPE with COUNT should be hidden.
-TYPE can be `:inbox', `:issue', `:pr', or `:bell'."
+TYPE can be `:inbox', `:issue', `:pr', `:discussion', or `:bell'."
   (and (zerop count)
        (cond
         ((eq gh-radar-hide-zero-counts t) t)
@@ -106,6 +117,7 @@ TYPE can be `:inbox', `:issue', `:pr', or `:bell'."
                       (:inbox 'inbox)
                       (:issue 'issues)
                       (:pr 'pr)
+                      (:discussion 'discussions)
                       (:bell 'bell))))
            (or (memq sym gh-radar-hide-zero-counts)
                (memq type gh-radar-hide-zero-counts))))
@@ -147,10 +159,12 @@ TYPE can be `:inbox', `:issue', `:pr', or `:bell'."
                  (totals (gh-radar-modeline--repo-totals))
                  (total-cnt (+ inbox-cnt
                                (plist-get totals :issues)
-                               (plist-get totals :prs)))
+                               (plist-get totals :prs)
+                               (plist-get totals :discussions)))
                  (total-new (+ inbox-new
                                (plist-get totals :new-issues)
-                               (plist-get totals :new-prs)))
+                               (plist-get totals :new-prs)
+                               (plist-get totals :new-discussions)))
                  (active-cnt (if (memq gh-radar-count-display '(new only-new))
                                  total-new
                                total-cnt)))
@@ -176,18 +190,16 @@ TYPE can be `:inbox', `:issue', `:pr', or `:bell'."
                       parts)))))
         (when gh-radar-state-data
           (let* ((totals (gh-radar-modeline--repo-totals))
+                 (only-new (memq gh-radar-count-display '(new only-new)))
                  (tot-issues (plist-get totals :issues))
                  (tot-prs (plist-get totals :prs))
+                 (tot-disc (plist-get totals :discussions))
                  (tot-new-issues (plist-get totals :new-issues))
                  (tot-new-prs (plist-get totals :new-prs))
-                 (act-issues
-                  (if (memq gh-radar-count-display '(new only-new))
-                      tot-new-issues
-                    tot-issues))
-                 (act-prs
-                  (if (memq gh-radar-count-display '(new only-new))
-                      tot-new-prs
-                    tot-prs)))
+                 (tot-new-disc (plist-get totals :new-discussions))
+                 (act-issues (if only-new tot-new-issues tot-issues))
+                 (act-prs (if only-new tot-new-prs tot-prs))
+                 (act-disc (if only-new tot-new-disc tot-disc)))
             (when (and (gh-radar-modeline--target-enabled-p "issues")
                        (not (gh-radar-modeline--hide-zero-p :issue act-issues)))
               (let ((issue-icon (when (gh-radar-modeline--show-icon-p :issue)
@@ -201,6 +213,15 @@ TYPE can be `:inbox', `:issue', `:pr', or `:bell'."
                                (gh-radar-icon :pr))))
                 (push (gh-radar-modeline--format-segment
                        pr-icon tot-prs tot-new-prs)
+                      parts)))
+            (when (and (gh-radar-modeline--target-enabled-p "discussions")
+                       (not (gh-radar-modeline--hide-zero-p
+                             :discussion act-disc)))
+              (let ((disc-icon
+                     (when (gh-radar-modeline--show-icon-p :discussion)
+                       (gh-radar-icon :discussions))))
+                (push (gh-radar-modeline--format-segment
+                       disc-icon tot-disc tot-new-disc)
                       parts))))))
       (when gh-radar-state-last-error
         (push (propertize "!" 'face 'error
