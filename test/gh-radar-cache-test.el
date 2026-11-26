@@ -59,7 +59,27 @@
           ;; remove repo
           (gh-radar-cache-remove-repo "user/repo2")
           (should (= (length (gh-radar-cache-get-repos)) 1))
-          (should-not (assoc "user/repo2" (gh-radar-cache-get-repos))))
+          (should-not (assoc "user/repo2" (gh-radar-cache-get-repos)))
+          ;; default targets include discussions
+          (gh-radar-cache-add-repo "user/repo3")
+          (should (equal (cdr (assoc "user/repo3" (gh-radar-cache-get-repos)))
+                         '("issues" "pr" "discussions")))
+          (gh-radar-cache-toggle-target "user/repo3" "discussions")
+          (should (equal (cdr (assoc "user/repo3" (gh-radar-cache-get-repos)))
+                         '("issues" "pr")))
+          ;; nil targets expand defaults before toggling one off
+          (gh-radar-cache-set-repos '(("user/repo4")))
+          (gh-radar-cache-toggle-target "user/repo4" "discussions")
+          (should (equal (cdr (assoc "user/repo4" (gh-radar-cache-get-repos)))
+                         '("issues" "pr")))
+          ;; toggling off the last target stores "none" instead of nil
+          (gh-radar-cache-set-repos '(("user/repo5" :discussions)))
+          (gh-radar-cache-toggle-target "user/repo5" "discussions")
+          (should (equal (cdr (assoc "user/repo5" (gh-radar-cache-get-repos)))
+                         '("none")))
+          (gh-radar-cache-toggle-target "user/repo5" "discussions")
+          (should (equal (cdr (assoc "user/repo5" (gh-radar-cache-get-repos)))
+                         '("discussions"))))
       (when (file-exists-p tmp-file)
         (delete-file tmp-file)))))
 

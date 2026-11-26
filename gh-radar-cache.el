@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'gh-radar-config)
 
 (defcustom gh-radar-cache-file (locate-user-emacs-file "gh-radar-cache.eld")
   "File path for storing persistent configuration and unread activity."
@@ -98,7 +99,7 @@ Returns the normalized cache plist."
   "Add or update REPO-NAME with TARGETS in cache."
   (let* ((repos (copy-sequence (gh-radar-cache-get-repos)))
          (existing (assoc repo-name repos))
-         (tgs (or targets '("issues" "pr"))))
+         (tgs (or targets '("issues" "pr" "discussions"))))
     (if existing
         (setcdr existing tgs)
       (setq repos (append repos (list (cons repo-name tgs)))))
@@ -116,16 +117,27 @@ Returns the normalized cache plist."
     (setq gh-radar-cache--data data)
     (gh-radar-cache-save)))
 
+(defun gh-radar-cache--target-string (norm)
+  "Return canonical cache string for normalized target NORM."
+  (pcase norm
+    (:issues "issues")
+    (:pr "pr")
+    (:discussions "discussions")))
+
 (defun gh-radar-cache-toggle-target (repo-name target)
-  "Toggle TARGET (\"issues\" or \"pr\") for REPO-NAME in cache."
+  "Toggle TARGET (\"issues\", \"pr\", or \"discussions\") for REPO-NAME."
   (let* ((repos (copy-sequence (gh-radar-cache-get-repos)))
-         (entry (assoc repo-name repos)))
-    (when entry
-      (let* ((targets (cdr entry))
-             (has-t (member target targets))
-             (new-targets (if has-t
-                              (delete target (copy-sequence targets))
-                            (append targets (list target)))))
+         (entry (assoc repo-name repos))
+         (norm (gh-radar-normalize-target target)))
+    (when (and entry norm (not (eq norm :none)))
+      (let* ((active (gh-radar-repo-targets (cdr entry)))
+             (new-norms (if (memq norm active)
+                            (delq norm (copy-sequence active))
+                          (append active (list norm))))
+             (new-targets (if new-norms
+                              (mapcar #'gh-radar-cache--target-string
+                                      new-norms)
+                            '("none"))))
         (setcdr entry new-targets)
         (gh-radar-cache-set-repos repos)))))
 
