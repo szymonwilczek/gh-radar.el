@@ -10,21 +10,22 @@
 ;;; Code:
 
 (defgroup gh-radar nil
-  "GitHub issues and pull requests radar using gh CLI."
+  "GitHub issues, pull requests, and discussions radar using gh CLI."
   :group 'tools
   :prefix "gh-radar-")
 
 (defcustom gh-radar-repos nil
-  "List of repository targets to monitor for issues and pull requests.
+  "List of repository targets to monitor for issues, PRs, and discussions.
 Each entry is of the form:
   (REPO-NAME TRACK-TYPES...)
 where REPO-NAME is a string \"owner/repo\" and TRACK-TYPES are strings
-or symbols: \"issues\", \"pr\", or :issues, :pr."
+or symbols: \"issues\", \"pr\", \"discussions\", or :issues, :pr,
+:discussions."
 
   :type '(repeat (cons (string :tag "Repository (owner/name)")
                        (repeat (choice
-                                (string :tag "Target (\"issues\" / \"pr\")")
-                                (symbol :tag "Target (:issues / :pr)")))))
+                                (string :tag "Target (string)")
+                                (symbol :tag "Target (symbol)")))))
   :group 'gh-radar)
 
 (defcustom gh-radar-interval 600
@@ -53,7 +54,7 @@ Defaults to the environment variable GH_HOST or \"github.com\"."
   :group 'gh-radar)
 
 (defcustom gh-radar-notify-on-new t
-  "Whether to notify when new issues or pull requests are detected."
+  "Whether to notify when new issues, PRs, or discussions are detected."
   :type 'boolean
   :group 'gh-radar)
 
@@ -120,19 +121,26 @@ Defaults to t."
   :type 'boolean
   :group 'gh-radar)
 
+(defcustom gh-radar-show-discussion-icon t
+  "Whether to display the discussions icon in the mode-line.
+Defaults to t."
+  :type 'boolean
+  :group 'gh-radar)
+
 (defcustom gh-radar-show-bell-icon t
   "Whether to display the bell icon in aggregate mode-line mode.
 Defaults to t."
   :type 'boolean
   :group 'gh-radar)
 
-(defcustom gh-radar-modeline-icons '(inbox issues pr bell)
+(defcustom gh-radar-modeline-icons '(inbox issues pr discussions bell)
   "List of icon identifiers to display in the mode-line.
-Can contain `inbox', `issues', `pr', and `bell'.
-Defaults to \\='(inbox issues pr bell)."
+Can contain `inbox', `issues', `pr', `discussions', and `bell'.
+Defaults to \\='(inbox issues pr discussions bell)."
   :type '(set (const :tag "Inbox icon" inbox)
               (const :tag "Issues icon" issues)
               (const :tag "Pull requests icon" pr)
+              (const :tag "Discussions icon" discussions)
               (const :tag "Bell icon" bell))
   :group 'gh-radar)
 
@@ -141,16 +149,19 @@ Defaults to \\='(inbox issues pr bell)."
 (defcustom gh-radar-bell-modeline nil
   "Whether to display a single aggregate bell icon in the mode-line.
 When non-nil, replaces individual mode-line icons and counters with a single
-bell icon followed by the sum of all tracked notifications, issues, and PRs.
+bell icon followed by the sum of all tracked notifications, issues, PRs,
+and discussions.
 Defaults to nil."
   :type 'boolean
   :group 'gh-radar)
 
 (defcustom gh-radar-hide-zero-counts nil
   "Whether to hide mode-line segments when their count is zero.
-When t, hide any segment (inbox, issues, pr, bell) whose count is 0.
-When a list of symbols (e.g. `(inbox)', `(issues)', `(pr)', `(bell)'),
-hide only those specific segments when their count is 0.
+When t, hide any segment (inbox, issues, pr, discussions, bell) whose count
+is 0.
+When a list of symbols (e.g. `(inbox)', `(issues)', `(pr)',
+`(discussions)', `(bell)'), hide only those specific segments when their
+count is 0.
 When nil (or `never'), zero counts are not hidden."
   :type '(choice (const :tag "Disabled (never hide zeros)" nil)
                  (const :tag "Hide all zero counts" t)
@@ -159,6 +170,7 @@ When nil (or `never'), zero counts are not hidden."
                       (const :tag "Inbox" inbox)
                       (const :tag "Issues" issues)
                       (const :tag "Pull requests" pr)
+                      (const :tag "Discussions" discussions)
                       (const :tag "Bell (aggregate)" bell)))
   :group 'gh-radar)
 
@@ -211,9 +223,14 @@ Supported values:
   "Face for open pull requests count."
   :group 'gh-radar)
 
+(defface gh-radar-discussion-face
+  '((t :inherit font-lock-type-face))
+  "Face for open discussions count."
+  :group 'gh-radar)
+
 (defface gh-radar-new-face
   '((t :inherit error :weight bold))
-  "Face for newly detected issues or pull requests."
+  "Face for newly detected issues, pull requests, or discussions."
   :group 'gh-radar)
 
 (defface gh-radar-inbox-face
@@ -231,6 +248,7 @@ Supported values:
   '((inbox . "nf-oct-inbox")
     (issues . "nf-oct-issue_opened")
     (pr . "nf-oct-git_pull_request")
+    (discussions . "nf-oct-comment_discussion")
     (bell . "nf-oct-bell")
     (repo . "nf-oct-repo")
     (prefix . "nf-oct-mark_github"))
@@ -242,6 +260,7 @@ Supported values:
   '((inbox . "@")
     (issues . "#")
     (pr . "!")
+    (discussions . "D")
     (bell . "B")
     (repo . "R")
     (prefix . "GH"))
@@ -275,7 +294,7 @@ If FACE is non-nil, apply FACE to the returned glyph."
 
 (defun gh-radar-icon (type &optional face)
   "Return resolved icon glyph for symbol TYPE.
-TYPE can be :inbox, :issues, :pr, :bell, or :repo.
+TYPE can be :inbox, :issues, :pr, :discussions, :bell, or :repo.
 If FACE is non-nil, apply FACE to the glyph."
   (let* ((type-sym (if (keywordp type)
                        (intern (substring (symbol-name type) 1))
@@ -289,9 +308,55 @@ If FACE is non-nil, apply FACE to the glyph."
          (fallback (if (consp fallback-entry)
                        (cdr fallback-entry)
                      (symbol-name type-sym))))
-    (gh-radar-resolve-icon (or name (symbol-name type-sym))
+    (gh-radar-resolve-icon name
                            (or fallback "?")
                            face)))
+
+(defconst gh-radar-default-targets '(:issues :pr :discussions)
+  "Default repository target keywords when no explicit targets are given.")
+
+(defun gh-radar-normalize-target (target)
+  "Normalize TARGET string or symbol into a canonical keyword.
+Returns `:issues', `:pr', `:discussions', `:none', or nil if unknown."
+  (let ((s (and target
+                (or (stringp target) (symbolp target))
+                (downcase (if (symbolp target) (symbol-name target) target)))))
+    (cond
+     ((null s) nil)
+     ((or (string= s "issues") (string= s ":issues")) :issues)
+     ((or (string= s "pr") (string= s ":pr")
+          (string= s "pulls") (string= s ":pulls"))
+      :pr)
+     ((or (string= s "discussions") (string= s ":discussions")
+          (string= s "discussion") (string= s ":discussion"))
+      :discussions)
+     ((or (string= s "none") (string= s ":none")) :none)
+     (t nil))))
+
+(defun gh-radar-repo-targets (targets)
+  "Resolve repository TARGETS list into canonical enabled keywords.
+When TARGETS is nil, return `gh-radar-default-targets'.  When TARGETS
+explicitly specifies `:none' with no active targets, return nil."
+  (if (null targets)
+      gh-radar-default-targets
+    (let ((result nil)
+          (has-none nil))
+      (dolist (item targets)
+        (let ((norm (gh-radar-normalize-target item)))
+          (cond
+           ((eq norm :none)
+            (setq has-none t))
+           ((and norm (not (memq norm result)))
+            (push norm result)))))
+      (cond
+       (result (nreverse result))
+       (has-none nil)
+       (t gh-radar-default-targets)))))
+
+(defun gh-radar-repo-tracks-p (targets target)
+  "Return non-nil if repository TARGETS enables TARGET."
+  (let ((norm (gh-radar-normalize-target target)))
+    (and norm (memq norm (gh-radar-repo-targets targets)))))
 
 (provide 'gh-radar-config)
 ;;; gh-radar-config.el ends here

@@ -46,5 +46,33 @@
   (should (eq (default-value 'gh-radar-dashboard-display-style)
               'same-window)))
 
+(ert-deftest gh-radar-config-test-discussions-defaults ()
+  "Test default configuration for discussions icon, face, and modeline."
+  (should gh-radar-show-discussion-icon)
+  (should (memq 'discussions gh-radar-modeline-icons))
+  (should (facep 'gh-radar-discussion-face))
+  (should (equal (cdr (assq 'discussions gh-radar-icons))
+                 "nf-oct-comment_discussion"))
+  (should (equal (gh-radar-icon :discussions) "D"))
+  (cl-letf (((symbol-function 'display-graphic-p) (lambda () t)))
+    (let ((gh-radar-icons '((inbox . "@"))))
+      (should (equal (gh-radar-icon :discussions) "D")))))
+
+(ert-deftest gh-radar-config-test-repo-targets ()
+  "Test canonical normalization and matching of repository targets."
+  (should (eq (gh-radar-normalize-target "DISCUSSIONS") :discussions))
+  (should (eq (gh-radar-normalize-target :discussion) :discussions))
+  (should (eq (gh-radar-normalize-target 'pulls) :pr))
+  (should (eq (gh-radar-normalize-target "none") :none))
+  (should-not (gh-radar-normalize-target nil))
+  (should-not (gh-radar-normalize-target "unknown"))
+  (should (equal (gh-radar-repo-targets nil) '(:issues :pr :discussions)))
+  (should (equal (gh-radar-repo-targets '("none")) nil))
+  (should (equal (gh-radar-repo-targets '("issues" :pr "DISCUSSIONS"))
+                 '(:issues :pr :discussions)))
+  (should (gh-radar-repo-tracks-p nil :discussions))
+  (should (gh-radar-repo-tracks-p '(:discussion) "discussions"))
+  (should-not (gh-radar-repo-tracks-p '("none") :issues)))
+
 (provide 'gh-radar-config-test)
 ;;; gh-radar-config-test.el ends here
