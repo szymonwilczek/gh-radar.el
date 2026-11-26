@@ -20,7 +20,8 @@
     (unwind-protect
         (with-current-buffer buf
           (gh-radar-settings-mode)
-          (gh-radar-cache-set-repos '(("owner/repo" "issues" "pr")))
+          (gh-radar-cache-set-repos
+           '(("owner/repo" "issues" "pr" "discussions")))
           (gh-radar-settings-render buf)
           (let ((content (buffer-string)))
             (should (string-match-p "gh-radar Settings" content))
@@ -29,6 +30,8 @@
             (should (string-match-p "\\[q\\] Return to dashboard" content))
             (should (string-match-p "General Settings" content))
             (should (string-match-p "Configured Repositories" content))
+            (should (string-match-p "\\[u\\] Discussions:" content))
+            (should (string-match-p "Discussions Icon:" content))
             (should (string-match-p "owner/repo" content))))
       (when (buffer-live-p buf)
         (kill-buffer buf))
@@ -148,6 +151,51 @@
       (set-window-configuration orig-conf)
       (when (get-buffer "*gh-radar settings*")
         (kill-buffer "*gh-radar settings*")))))
+
+(ert-deftest gh-radar-settings-test-toggle-discussions ()
+  "Test toggling discussions tracking for a repository in settings."
+  (let* ((tmp (make-temp-file "gh-radar-settings-test" nil ".eld"))
+         (gh-radar-cache-file tmp)
+         (gh-radar-cache--data nil)
+         (gh-radar-repos nil)
+         (gh-radar-state-data
+          '(("other/repo" . (:owner "other" :name "repo"
+                                    :discussions 1 :new-discussions 1
+                                    :unread-discussions
+                                    ((:number 5 :title "D5"
+                                              :type :discussion))))))
+         (buf (get-buffer-create "*gh-radar settings*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (gh-radar-settings-mode)
+          (gh-radar-cache-set-repos
+           '(("owner/repo")
+             ("other/repo" :discussions)))
+          (gh-radar-settings-render buf)
+          (goto-char (point-min))
+          (re-search-forward "owner/repo")
+          (gh-radar-settings-toggle-discussions)
+          (should (equal (cdr (assoc "owner/repo"
+                                     (gh-radar-cache-get-repos)))
+                         '("issues" "pr")))
+          (gh-radar-settings-toggle-discussions)
+          (should (member "discussions"
+                          (cdr (assoc "owner/repo"
+                                      (gh-radar-cache-get-repos)))))
+          ;; symbol target toggles off cleanly and clears unread discussions
+          (goto-char (point-min))
+          (re-search-forward "other/repo")
+          (gh-radar-settings-toggle-discussions)
+          (should (equal (cdr (assoc "other/repo"
+                                     (gh-radar-cache-get-repos)))
+                         '("none")))
+          (should (= (plist-get (gh-radar-state-get "other/repo")
+                                :new-discussions)
+                     0)))
+      (when (buffer-live-p buf)
+        (kill-buffer buf))
+      (when (file-exists-p tmp)
+        (delete-file tmp)))))
 
 (provide 'gh-radar-settings-test)
 ;;; gh-radar-settings-test.el ends here

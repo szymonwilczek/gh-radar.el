@@ -181,6 +181,8 @@
               ('t (propertize "[ ALL ]" 'face 'gh-radar-settings-on))
               ('(inbox)
                (propertize "[ INBOX ONLY ]" 'face 'gh-radar-settings-on))
+              ((pred consp)
+               (propertize "[ CUSTOM ]" 'face 'gh-radar-settings-on))
               (_ (propertize "[ DISABLED ]" 'face 'gh-radar-settings-off)))
             "\n\n")
     (let ((end (point)))
@@ -218,6 +220,7 @@
   (let ((types '((inbox . "Inbox Icon")
                  (issues . "Issues Icon")
                  (pr . "Pull Requests Icon")
+                 (discussions . "Discussions Icon")
                  (bell . "Modeline Bell Icon")
                  (repo . "Repository Icon")))
         (width (if (fboundp 'gh-radar-dashboard-width)
@@ -275,8 +278,9 @@
       (dolist (entry repos)
         (let* ((repo (car entry))
                (targets (cdr entry))
-               (has-issues (member "issues" targets))
-               (has-pr (member "pr" targets))
+               (has-issues (gh-radar-repo-tracks-p targets :issues))
+               (has-pr (gh-radar-repo-tracks-p targets :pr))
+               (has-disc (gh-radar-repo-tracks-p targets :discussions))
                (beg (point)))
           (insert "    ●  "
                   (propertize repo 'face 'gh-radar-dashboard-repo) "\n"
@@ -286,6 +290,10 @@
                     (propertize "OFF" 'face 'gh-radar-settings-off))
                   "    [p] PRs: "
                   (if has-pr
+                      (propertize "ON " 'face 'gh-radar-settings-on)
+                    (propertize "OFF" 'face 'gh-radar-settings-off))
+                  "    [u] Discussions: "
+                  (if has-disc
                       (propertize "ON " 'face 'gh-radar-settings-on)
                     (propertize "OFF" 'face 'gh-radar-settings-off))
                   "    "
@@ -351,9 +359,10 @@
       (unless (zerop exit-code)
         (user-error "Repository '%s' does not exist or is inaccessible: %s"
                     cleaned (if (string-empty-p err-msg) "not found" err-msg)))
-      (gh-radar-cache-add-repo cleaned '("issues" "pr"))
+      (gh-radar-cache-add-repo cleaned '("issues" "pr" "discussions"))
       (gh-radar-settings-render)
-      (message "[gh-radar] Added %s (issues & PRs enabled)" cleaned)
+      (message "[gh-radar] Added %s (issues, PRs & discussions enabled)"
+               cleaned)
       (gh-radar-process-fetch nil t))))
 
 (defun gh-radar-settings-delete-repo ()
@@ -374,37 +383,37 @@
         (user-error "Move point to a repository row to delete"))
     (user-error "No item at point")))
 
-(defun gh-radar-settings-toggle-issues ()
-  "Toggle issues tracking for the repository at point."
-  (interactive)
+(defun gh-radar-settings--toggle-repo-target (target label)
+  "Toggle TARGET tracking with LABEL for the repository at point."
   (if-let* ((row (gh-radar-settings--row-at-point)))
       (if (eq (nth 2 row) :repo)
           (let ((repo (nth 3 row)))
-            (gh-radar-cache-toggle-target repo "issues")
-            (gh-radar-settings-render)
-            (force-mode-line-update t)
+            (gh-radar-cache-toggle-target repo target)
             (let* ((entry (assoc repo (gh-radar-cache-get-repos)))
-                   (state (if (member "issues" (cdr entry))
-                              "enabled"
-                            "disabled")))
-              (message "[gh-radar] %s: issues tracking %s" repo state)))
-        (user-error "Move point to a repository row to toggle issues"))
+                   (enabled (gh-radar-repo-tracks-p (cdr entry) target)))
+              (unless enabled
+                (gh-radar-state-clear-target-unread repo target))
+              (gh-radar-settings-render)
+              (force-mode-line-update t)
+              (message "[gh-radar] %s: %s tracking %s"
+                       repo label (if enabled "enabled" "disabled"))))
+        (user-error "Move point to a repository row to toggle %s" label))
     (user-error "No item at point")))
+
+(defun gh-radar-settings-toggle-issues ()
+  "Toggle issues tracking for the repository at point."
+  (interactive)
+  (gh-radar-settings--toggle-repo-target "issues" "issues"))
 
 (defun gh-radar-settings-toggle-prs ()
   "Toggle pull requests tracking for the repository at point."
   (interactive)
-  (if-let* ((row (gh-radar-settings--row-at-point)))
-      (if (eq (nth 2 row) :repo)
-          (let ((repo (nth 3 row)))
-            (gh-radar-cache-toggle-target repo "pr")
-            (gh-radar-settings-render)
-            (force-mode-line-update t)
-            (let* ((entry (assoc repo (gh-radar-cache-get-repos)))
-                   (state (if (member "pr" (cdr entry)) "enabled" "disabled")))
-              (message "[gh-radar] %s: PR tracking %s" repo state)))
-        (user-error "Move point to a repository row to toggle PRs"))
-    (user-error "No item at point")))
+  (gh-radar-settings--toggle-repo-target "pr" "PR"))
+
+(defun gh-radar-settings-toggle-discussions ()
+  "Toggle discussions tracking for the repository at point."
+  (interactive)
+  (gh-radar-settings--toggle-repo-target "discussions" "discussions"))
 
 (defun gh-radar-settings-toggle-notifications ()
   "Toggle GitHub notifications inbox tracking."
@@ -486,7 +495,7 @@
                    (when (and row (eq (nth 2 row) :icon)) (nth 3 row))
                    (intern (completing-read "Configure icon for: "
                                             '("inbox" "issues" "pr"
-                                              "bell" "repo")
+                                              "discussions" "bell" "repo")
                                             nil t))))
          (type-sym (if (keywordp type)
                        (intern (substring (symbol-name type) 1))
@@ -611,7 +620,8 @@
         (insert "  a            Add repository\n")
         (insert "  d, x         Delete repository at point\n")
         (insert "  i            Toggle issues tracking for repo\n")
-        (insert "  p, P         Toggle PRs tracking for repo\n\n")
+        (insert "  p, P         Toggle PRs tracking for repo\n")
+        (insert "  u, U         Toggle discussions tracking for repo\n\n")
         (insert (propertize "General\n" 'face 'gh-radar-dashboard-repo))
         (insert "  RET          Execute smart action on row\n")
         (insert "  g, r         Rerender settings\n")
@@ -641,6 +651,8 @@
     (define-key map (kbd "i") #'gh-radar-settings-toggle-issues)
     (define-key map (kbd "p") #'gh-radar-settings-toggle-prs)
     (define-key map (kbd "P") #'gh-radar-settings-toggle-prs)
+    (define-key map (kbd "u") #'gh-radar-settings-toggle-discussions)
+    (define-key map (kbd "U") #'gh-radar-settings-toggle-discussions)
     (define-key map (kbd "n") #'gh-radar-settings-toggle-notifications)
     (define-key map (kbd "N") #'gh-radar-settings-toggle-notifications)
     (define-key map (kbd "c") #'gh-radar-settings-toggle-count-display)
@@ -694,6 +706,8 @@
       (kbd "i") #'gh-radar-settings-toggle-issues
       (kbd "p") #'gh-radar-settings-toggle-prs
       (kbd "P") #'gh-radar-settings-toggle-prs
+      (kbd "u") #'gh-radar-settings-toggle-discussions
+      (kbd "U") #'gh-radar-settings-toggle-discussions
       (kbd "n") #'gh-radar-settings-toggle-notifications
       (kbd "N") #'gh-radar-settings-toggle-notifications
       (kbd "c") #'gh-radar-settings-toggle-count-display

@@ -11,15 +11,15 @@
 #+HTML:   <a href="https://www.gnu.org/licenses/gpl-3.0"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square" alt="License GPLv3"/></a>
 #+HTML: </div>
 
-Asynchronous GitHub radar for GNU Emacs. Tracks open issues, pull requests, and unread notifications across monitored repositories via the =gh= CLI and GraphQL, with mode-line indicators, desktop notifications, and dashboard.
+Asynchronous GitHub radar for GNU Emacs. Tracks open issues, pull requests, discussions, and unread notifications across monitored repositories via the =gh= CLI and GraphQL, with mode-line indicators, desktop notifications, and dashboard.
 
 ** What's Inside
 
-- *Mode-line Indicators:* Live counters for notifications, issues, and PRs.
+- *Mode-line Indicators:* Live counters for notifications, issues, PRs, and discussions.
 - *Asynchronous Polling:* Background fetching and single-shot batched GraphQL.
 - *Interactive Dashboard* (~M-x gh-radar-dashboard~): Overview with keyboard navigation, and unread item tracking.
 - *Settings Buffer* (~M-x gh-radar-settings~): Repository management, customization, and toggleable modes persisted across sessions.
-- *Desktop Notifications:* System notifications via D-Bus (=notifications-notify=) or =notify-send= when new issues or PRs arrive.
+- *Desktop Notifications:* System notifications via D-Bus (=notifications-notify=) or =notify-send= when new issues, PRs, or discussions arrive.
 - *Error and Offline Detection:* Status indicator in mode-line and dashboard when connectivity fails or API errors occur.
 - *GitHub Enterprise Support:* Configurable host target for GHE instances.
 
@@ -137,7 +137,7 @@ If your mode-line does not automatically evaluate minor mode segments, add ~gh-r
 | ~gh-radar-github-host~                  | ~"github.com"~             | Target GitHub host (supports GitHub Enterprise Server).            |
 | ~gh-radar-gh-executable~                | ~"gh"~                     | Command name or path to the GitHub CLI binary.                     |
 | ~gh-radar-cache-file~                   | ~".../gh-radar-cache.eld"~ | Path to persistent configuration and seen-item disk cache.         |
-| ~gh-radar-recent-items-limit~           | ~10~                       | Max recent issues and PRs fetched per repository.                  |
+| ~gh-radar-recent-items-limit~           | ~10~                       | Max recent issues, PRs, and discussions fetched per repository.    |
 | ~gh-radar-notify-on-new~                | ~t~                        | Display echo area notification when count increases.               |
 | ~gh-radar-desktop-notification-backend~ | ~nil~                      | System notification backend: ~'notifications~, ~'notify-send~, or ~nil~. |
 
@@ -149,24 +149,25 @@ If your mode-line does not automatically evaluate minor mode segments, add ~gh-r
 | ~gh-radar-count-display~           | ~'all~         | Count mode: ~'all~ (total + delta) or ~'only-new~ (+delta only).                           |
 
 *** Mode-line Presentation
-| Variable                     | Default                 | Description                                                   |
-|------------------------------+-------------------------+---------------------------------------------------------------|
-| ~gh-radar-show-prefix~         | ~nil~                     | Display GitHub logo prefix before mode-line counters.         |
-| ~gh-radar-bell-modeline~       | ~nil~                     | Aggregate all counters into a single bell icon and total sum. |
-| ~gh-radar-hide-zero-counts~    | ~nil~                     | Hide zero segments: ~t~ (all), list e.g. ~'(inbox)~, or ~nil~.      |
-| ~gh-radar-track-notifications~ | ~t~                       | Track unread notifications from GitHub inbox.                 |
-| ~gh-radar-modeline-icons~      | ~'(inbox issues pr bell)~ | Enabled mode-line icon identifiers.                           |
-| ~gh-radar-show-inbox-icon~     | ~t~                       | Display inbox icon in mode-line.                              |
-| ~gh-radar-show-issue-icon~     | ~t~                       | Display issues icon in mode-line.                             |
-| ~gh-radar-show-pr-icon~        | ~t~                       | Display pull requests icon in mode-line.                      |
-| ~gh-radar-show-bell-icon~      | ~t~                       | Display bell icon in aggregate mode-line mode.                |
+| Variable                      | Default                             | Description                                                   |
+|-------------------------------+-------------------------------------+---------------------------------------------------------------|
+| ~gh-radar-show-prefix~          | ~nil~                                 | Display GitHub logo prefix before mode-line counters.         |
+| ~gh-radar-bell-modeline~        | ~nil~                                 | Aggregate all counters into a single bell icon and total sum. |
+| ~gh-radar-hide-zero-counts~     | ~nil~                                 | Hide zero segments: ~t~ (all), list e.g. ~'(inbox)~, or ~nil~.      |
+| ~gh-radar-track-notifications~  | ~t~                                   | Track unread notifications from GitHub inbox.                 |
+| ~gh-radar-modeline-icons~       | ~'(inbox issues pr discussions bell)~ | Enabled mode-line icon identifiers.                           |
+| ~gh-radar-show-inbox-icon~      | ~t~                                   | Display inbox icon in mode-line.                              |
+| ~gh-radar-show-issue-icon~      | ~t~                                   | Display issues icon in mode-line.                             |
+| ~gh-radar-show-pr-icon~         | ~t~                                   | Display pull requests icon in mode-line.                      |
+| ~gh-radar-show-discussion-icon~ | ~t~                                   | Display discussions icon in mode-line.                        |
+| ~gh-radar-show-bell-icon~       | ~t~                                   | Display bell icon in aggregate mode-line mode.                |
 
 ** Interactive Commands
 
 | Command                           | Description                                                                |
 |-----------------------------------+----------------------------------------------------------------------------|
 | ~M-x gh-radar-dashboard~            | Open the interactive dashboard buffer (=*gh-radar*=).                        |
-| ~M-x gh-radar-settings~             | Open repository and options settings buffer (=*gh-radar-settings*=).         |
+| ~M-x gh-radar-settings~             | Open repository and options settings buffer (=*gh-radar settings*=).         |
 | ~M-x gh-radar-refresh~              | Trigger immediate asynchronous GraphQL fetch for all tracked repositories. |
 | ~M-x gh-radar-toggle-count-display~ | Toggle between displaying all counts and only new delta counts.            |
 | ~M-x gh-radar-mode~                 | Global minor mode managing background timer and mode-line segment.         |
