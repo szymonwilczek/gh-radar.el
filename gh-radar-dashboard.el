@@ -6,7 +6,7 @@
 
 ;;; Commentary:
 ;; Dashboard buffer displaying monitored repositories, issues,
-;; and pull requests metrics with keyboard navigation and actions.
+;; pull requests, and discussions metrics with keyboard navigation.
 
 ;;; Code:
 
@@ -154,9 +154,8 @@
   (let ((host (or gh-radar-github-host "github.com")))
     (browse-url (format "https://%s/notifications" host))))
 
-(defun gh-radar-dashboard-open-issues ()
-  "Open issues for the repository or inbox at point in web browser."
-  (interactive)
+(defun gh-radar-dashboard--open-repo-section (section)
+  "Open repository SECTION (\"issues\", \"pulls\", or \"discussions\")."
   (if-let* ((item (gh-radar-dashboard-current-repo)))
       (if (plist-get item :inbox)
           (gh-radar-dashboard-open-notifications)
@@ -165,22 +164,23 @@
                                  (plist-get item :owner)
                                  (plist-get item :name))))
                (host (or gh-radar-github-host "github.com")))
-          (browse-url (format "https://%s/%s/issues" host repo))))
+          (browse-url (format "https://%s/%s/%s" host repo section))))
     (user-error "No item at point")))
+
+(defun gh-radar-dashboard-open-issues ()
+  "Open issues for the repository or inbox at point in web browser."
+  (interactive)
+  (gh-radar-dashboard--open-repo-section "issues"))
 
 (defun gh-radar-dashboard-open-pulls ()
   "Open pull requests for the repository or inbox at point in web browser."
   (interactive)
-  (if-let* ((item (gh-radar-dashboard-current-repo)))
-      (if (plist-get item :inbox)
-          (gh-radar-dashboard-open-notifications)
-        (let* ((repo (or (plist-get item :repo)
-                         (format "%s/%s"
-                                 (plist-get item :owner)
-                                 (plist-get item :name))))
-               (host (or gh-radar-github-host "github.com")))
-          (browse-url (format "https://%s/%s/pulls" host repo))))
-    (user-error "No item at point")))
+  (gh-radar-dashboard--open-repo-section "pulls"))
+
+(defun gh-radar-dashboard-open-discussions ()
+  "Open discussions for the repository or inbox at point in web browser."
+  (interactive)
+  (gh-radar-dashboard--open-repo-section "discussions"))
 
 (defun gh-radar-dashboard-open-at-point ()
   "Open repository page, unread item, or inbox at point in web browser."
@@ -207,6 +207,13 @@
           (browse-url (format "https://%s/%s" host repo)))))
     (user-error "No item at point")))
 
+(defun gh-radar-dashboard--type-meta (type)
+  "Return (LABEL FACE ICON-KEY) metadata list for item TYPE."
+  (pcase type
+    (:pr '("PR" gh-radar-pr-face :pr))
+    (:discussion '("discussion" gh-radar-discussion-face :discussions))
+    (_ '("issue" gh-radar-issue-face :issues))))
+
 (defun gh-radar-dashboard-dismiss ()
   "Dismiss the unread item or all unread items for repository at point."
   (interactive)
@@ -219,7 +226,7 @@
           (gh-radar-state-dismiss-item repo type num)
           (gh-radar-dashboard-render)
           (message "[gh-radar] Dismissed %s #%d in %s"
-                   (if (eq type :pr) "PR" "issue") num repo)))
+                   (car (gh-radar-dashboard--type-meta type)) num repo)))
        ((plist-get item :repo)
         (let ((repo (plist-get item :repo)))
           (gh-radar-state-dismiss-repo repo)
@@ -264,12 +271,10 @@
                (title (plist-get item :title))
                (author (plist-get item :author))
                (time (plist-get item :created-at))
-               (type-label (if (eq type :pr) "PR" "issue"))
-               (type-face (if (eq type :pr)
-                              'gh-radar-pr-face
-                            'gh-radar-issue-face))
-               (type-icon (gh-radar-icon (if (eq type :pr) :pr :issues)
-                                         type-face))
+               (meta (gh-radar-dashboard--type-meta type))
+               (type-label (nth 0 meta))
+               (type-face (nth 1 meta))
+               (type-icon (gh-radar-icon (nth 2 meta) type-face))
                (bullet (propertize "●" 'face 'gh-radar-dashboard-unread-bullet))
                (data (append (list :unread t) item))
                (beg (point)))
@@ -304,13 +309,35 @@
                             'face 'gh-radar-dashboard-meta)
                 "\n\n")))))
 
+(defun gh-radar-dashboard--configured-repos ()
+  "Return configured repository entries list."
+  (or (when (fboundp 'gh-radar-cache-get-repos)
+        (gh-radar-cache-get-repos))
+      gh-radar-repos))
+
+(defun gh-radar-dashboard--repo-tracks-p (repo target)
+  "Return non-nil if REPO tracks TARGET (defaults to t if unlisted)."
+  (let ((entry (assoc repo (gh-radar-dashboard--configured-repos))))
+    (or (null entry)
+        (gh-radar-repo-tracks-p (cdr entry) target))))
+
+(defun gh-radar-dashboard--any-tracks-p (target)
+  "Return non-nil if TARGET is enabled in any configured repo (or none set)."
+  (let ((repos (gh-radar-dashboard--configured-repos)))
+    (or (null repos)
+        (cl-some (lambda (entry)
+                   (gh-radar-repo-tracks-p (cdr entry) target))
+                 repos))))
+
 (defun gh-radar-dashboard--insert-header ()
   "Insert the dashboard banner, statistics, and rule."
   (let* ((width (gh-radar-dashboard-width))
          (tot-issues 0)
          (tot-prs 0)
+         (tot-disc 0)
          (tot-new-issues 0)
          (tot-new-prs 0)
+         (tot-new-disc 0)
          (tot-repos (length gh-radar-state-data))
          (inbox-cnt
           (when (and gh-radar-track-notifications gh-radar-state-notifications)
@@ -321,12 +348,20 @@
          (only-new (memq gh-radar-count-display '(new only-new)))
          (meta-parts (list (format "Tracking %d repositories" tot-repos))))
     (dolist (item gh-radar-state-data)
-      (let ((data (cdr item)))
-        (setq tot-issues (+ tot-issues (or (plist-get data :issues) 0)))
-        (setq tot-prs (+ tot-prs (or (plist-get data :pr) 0)))
-        (setq tot-new-issues
-              (+ tot-new-issues (or (plist-get data :new-issues) 0)))
-        (setq tot-new-prs (+ tot-new-prs (or (plist-get data :new-pr) 0)))))
+      (let ((repo (car item))
+            (data (cdr item)))
+        (when (gh-radar-dashboard--repo-tracks-p repo :issues)
+          (setq tot-issues (+ tot-issues (or (plist-get data :issues) 0)))
+          (setq tot-new-issues
+                (+ tot-new-issues (or (plist-get data :new-issues) 0))))
+        (when (gh-radar-dashboard--repo-tracks-p repo :pr)
+          (setq tot-prs (+ tot-prs (or (plist-get data :pr) 0)))
+          (setq tot-new-prs
+                (+ tot-new-prs (or (plist-get data :new-pr) 0))))
+        (when (gh-radar-dashboard--repo-tracks-p repo :discussions)
+          (setq tot-disc (+ tot-disc (or (plist-get data :discussions) 0)))
+          (setq tot-new-disc
+                (+ tot-new-disc (or (plist-get data :new-discussions) 0))))))
     (when inbox-cnt
       (push (if only-new
                 (format "%s%d unread notifications"
@@ -334,18 +369,24 @@
                         (or inbox-new 0))
               (format "%d unread notifications" inbox-cnt))
             meta-parts))
-    (if only-new
-        (progn
-          (push (format "%s%d new issues"
-                        (if (> tot-new-issues 0) "+" "")
-                        tot-new-issues)
-                meta-parts)
-          (push (format "%s%d new PRs"
-                        (if (> tot-new-prs 0) "+" "")
-                        tot-new-prs)
-                meta-parts))
-      (push (format "%d open issues" tot-issues) meta-parts)
-      (push (format "%d open PRs" tot-prs) meta-parts))
+    (dolist (spec `((:issues ,tot-issues ,tot-new-issues
+                             "open issues" "new issues")
+                    (:pr ,tot-prs ,tot-new-prs "open PRs" "new PRs")
+                    (:discussions ,tot-disc ,tot-new-disc
+                                  "open discussions" "new discussions")))
+      (let ((target (nth 0 spec))
+            (tot (nth 1 spec))
+            (tot-new (nth 2 spec))
+            (open-lbl (nth 3 spec))
+            (new-lbl (nth 4 spec)))
+        (when (or (gh-radar-dashboard--any-tracks-p target)
+                  (> tot 0)
+                  (> tot-new 0))
+          (push (if only-new
+                    (format "%s%d %s" (if (> tot-new 0) "+" "")
+                            tot-new new-lbl)
+                  (format "%d %s" tot open-lbl))
+                meta-parts))))
     (insert "  "
             (propertize "gh-radar" 'face 'gh-radar-dashboard-title)
             "\n"
@@ -366,21 +407,39 @@
             "\n"
             "  "
             (propertize
-             "[i] Issues        [p] PRs             [n] Notifications"
+             "[i] Issues        [p] PRs             [u] Discussions"
              'face 'gh-radar-dashboard-meta)
             "\n"
             "  "
-            (propertize "[r] Refresh       [s] Settings        [?] Help"
-                        'face 'gh-radar-dashboard-meta)
+            (propertize
+             "[n] Notifications [r] Refresh         [s] Settings"
+             'face 'gh-radar-dashboard-meta)
             "\n"
             "  "
-            (propertize "[q] Quit"
+            (propertize "[?] Help          [q] Quit"
                         'face 'gh-radar-dashboard-meta)
             "\n"
             "  "
             (propertize (make-string width ?─)
                         'face 'gh-radar-dashboard-separator)
             "\n\n")))
+
+(defun gh-radar-dashboard--format-metric
+    (icon count new label new-label face only-new)
+  "Format a repository row metric with ICON, COUNT, NEW, and FACE."
+  (if only-new
+      (concat icon " "
+              (propertize (format "%s%d %s"
+                                  (if (> new 0) "+" "")
+                                  new new-label)
+                          'face (if (> new 0) 'gh-radar-new-face face)))
+    (concat icon " "
+            (propertize (format "%d %s" count label) 'face face)
+            (if (> new 0)
+                (format " %s"
+                        (propertize (format "(+%d)" new)
+                                    'face 'gh-radar-new-face))
+              ""))))
 
 (defun gh-radar-dashboard--insert-row (item)
   "Insert a single repository entry for ITEM and record bounds.
@@ -389,60 +448,42 @@ ITEM is of the form ((REPO . PLIST))."
          (data (append (list :repo repo) (cdr item)))
          (issues (or (plist-get data :issues) 0))
          (prs (or (plist-get data :pr) 0))
+         (disc (or (plist-get data :discussions) 0))
          (new-issues (or (plist-get data :new-issues) 0))
          (new-prs (or (plist-get data :new-pr) 0))
+         (new-disc (or (plist-get data :new-discussions) 0))
          (time (plist-get data :timestamp))
          (only-new (memq gh-radar-count-display '(new only-new)))
          (repo-icon (gh-radar-icon :repo 'gh-radar-dashboard-repo))
          (issue-icon (gh-radar-icon :issues 'gh-radar-issue-face))
          (pr-icon (gh-radar-icon :pr 'gh-radar-pr-face))
+         (disc-icon (gh-radar-icon :discussions 'gh-radar-discussion-face))
+         (metric-parts nil)
          (beg (point)))
+    (dolist (spec `((:issues ,issue-icon ,issues ,new-issues
+                             "issues" "new issues" gh-radar-issue-face)
+                    (:pr ,pr-icon ,prs ,new-prs
+                         "PRs" "new PRs" gh-radar-pr-face)
+                    (:discussions ,disc-icon ,disc ,new-disc
+                                  "discussions" "new discussions"
+                                  gh-radar-discussion-face)))
+      (when (gh-radar-dashboard--repo-tracks-p repo (nth 0 spec))
+        (push (gh-radar-dashboard--format-metric
+               (nth 1 spec) (nth 2 spec) (nth 3 spec)
+               (nth 4 spec) (nth 5 spec) (nth 6 spec) only-new)
+              metric-parts)))
+    (unless metric-parts
+      (push (propertize "tracking paused" 'face 'gh-radar-dashboard-meta)
+            metric-parts))
     (insert "  " repo-icon "  "
-            (propertize repo 'face 'gh-radar-dashboard-repo) "\n")
-    (if only-new
-        (insert "     "
-                issue-icon " "
-                (propertize (format "%s%d new issues"
-                                    (if (> new-issues 0) "+" "")
-                                    new-issues)
-                            'face (if (> new-issues 0)
-                                      'gh-radar-new-face
-                                    'gh-radar-issue-face))
-                "    "
-                pr-icon " "
-                (propertize (format "%s%d new PRs"
-                                    (if (> new-prs 0) "+" "")
-                                    new-prs)
-                            'face (if (> new-prs 0)
-                                      'gh-radar-new-face
-                                    'gh-radar-pr-face))
-                "    "
-                (propertize (format "· updated %s"
-                                    (gh-radar-dashboard--time-ago time))
-                            'face 'gh-radar-dashboard-meta)
-                "\n\n")
-      (insert "     "
-              issue-icon " "
-              (propertize (format "%d issues" issues)
-                          'face 'gh-radar-issue-face)
-              (if (> new-issues 0)
-                  (format " %s"
-                          (propertize (format "(+%d)" new-issues)
-                                      'face 'gh-radar-new-face))
-                "")
-              "    "
-              pr-icon " "
-              (propertize (format "%d PRs" prs) 'face 'gh-radar-pr-face)
-              (if (> new-prs 0)
-                  (format " %s"
-                          (propertize (format "(+%d)" new-prs)
-                                      'face 'gh-radar-new-face))
-                "")
-              "    "
-              (propertize (format "· updated %s"
-                                  (gh-radar-dashboard--time-ago time))
-                          'face 'gh-radar-dashboard-meta)
-              "\n\n"))
+            (propertize repo 'face 'gh-radar-dashboard-repo) "\n"
+            "     "
+            (string-join (nreverse metric-parts) "    ")
+            "    "
+            (propertize (format "· updated %s"
+                                (gh-radar-dashboard--time-ago time))
+                        'face 'gh-radar-dashboard-meta)
+            "\n\n")
     (let ((end (point)))
       (put-text-property beg end 'gh-radar-item data)
       (push (list beg end data) gh-radar-dashboard--rows))))
@@ -558,6 +599,7 @@ If FORCE is non-nil, force-refresh active requests."
         (insert "  D, X         Dismiss all unread items\n")
         (insert "  i            Open repository issues\n")
         (insert "  p, P         Open repository pull requests\n")
+        (insert "  u, U         Open repository discussions\n")
         (insert "  n, N         Open GitHub notifications\n")
         (insert "  g, r         Refresh radar metrics\n\n")
         (insert (propertize "General\n" 'face 'gh-radar-dashboard-repo))
@@ -591,6 +633,8 @@ If FORCE is non-nil, force-refresh active requests."
     (define-key map (kbd "i") #'gh-radar-dashboard-open-issues)
     (define-key map (kbd "p") #'gh-radar-dashboard-open-pulls)
     (define-key map (kbd "P") #'gh-radar-dashboard-open-pulls)
+    (define-key map (kbd "u") #'gh-radar-dashboard-open-discussions)
+    (define-key map (kbd "U") #'gh-radar-dashboard-open-discussions)
     (define-key map (kbd "n") #'gh-radar-dashboard-open-notifications)
     (define-key map (kbd "N") #'gh-radar-dashboard-open-notifications)
     (define-key map (kbd "g") #'gh-radar-dashboard-refresh-buffer)
@@ -638,6 +682,8 @@ If FORCE is non-nil, force-refresh active requests."
       (kbd "i") #'gh-radar-dashboard-open-issues
       (kbd "p") #'gh-radar-dashboard-open-pulls
       (kbd "P") #'gh-radar-dashboard-open-pulls
+      (kbd "u") #'gh-radar-dashboard-open-discussions
+      (kbd "U") #'gh-radar-dashboard-open-discussions
       (kbd "n") #'gh-radar-dashboard-open-notifications
       (kbd "N") #'gh-radar-dashboard-open-notifications
       (kbd "w") nil

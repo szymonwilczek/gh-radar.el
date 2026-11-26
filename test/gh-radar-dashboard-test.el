@@ -146,5 +146,85 @@
       (when (get-buffer "*gh-radar*")
         (kill-buffer "*gh-radar*")))))
 
+(ert-deftest gh-radar-dashboard-test-discussions-render-and-open ()
+  "Test rendering discussions, dismissing, and opening discussions URL."
+  (let* ((tmp (make-temp-file "gh-radar-dash-test" nil ".eld"))
+         (gh-radar-cache-file tmp)
+         (gh-radar-cache--data nil)
+         (gh-radar-track-notifications nil)
+         (gh-radar-state-data
+          '(("user/repo" . (:owner "user" :name "repo"
+                                   :issues 2 :pr 1 :discussions 6
+                                   :new-issues 0 :new-pr 0 :new-discussions 1
+                                   :unread-issues nil
+                                   :unread-prs nil
+                                   :unread-discussions
+                                   ((:number 19 :title "Roadmap"
+                                             :type :discussion
+                                             :author "bob"
+                                             :url "http://disc/19"))))))
+         (buf (get-buffer-create "*gh-radar-test-dashboard*"))
+         (opened-url nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'browse-url)
+                   (lambda (url) (setq opened-url url))))
+          (with-current-buffer buf
+            (gh-radar-dashboard-mode)
+            (gh-radar-dashboard-render)
+            (let ((content (buffer-string)))
+              (should (string-match-p "6 open discussions" content))
+              (should (string-match-p "6 discussions" content))
+              (should (string-match-p "Roadmap" content))
+              (should (string-match-p "(discussion)" content)))
+            ;; point starts on first row (unread discussion #19)
+            (gh-radar-dashboard-dismiss)
+            (should (= (plist-get (gh-radar-state-get "user/repo")
+                                  :new-discussions)
+                       0))
+            ;; now point is on repo row; open discussions URL
+            (gh-radar-dashboard-open-discussions)
+            (should (string-match-p "user/repo/discussions$" opened-url)))
+          ;; verify gh-radar-browse supports discussions target
+          (let ((gh-radar-repos '(("user/repo" "discussions")))
+                (gh-radar-cache--data '(:version 1 :repos nil))
+                (gh-radar-github-host "github.com"))
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (_prompt coll &rest _)
+                         (if (member "discussions" coll)
+                             "discussions"
+                           "user/repo"))))
+              (gh-radar-browse)
+              (should (equal opened-url
+                             "https://github.com/user/repo/discussions")))))
+      (when (buffer-live-p buf)
+        (kill-buffer buf))
+      (when (file-exists-p tmp)
+        (delete-file tmp)))))
+
+(ert-deftest gh-radar-dashboard-test-target-filtering ()
+  "Test dashboard hides disabled per-repo targets and muted repos."
+  (let* ((gh-radar-track-notifications nil)
+         (gh-radar-cache--data '(:version 1 :repos nil))
+         (gh-radar-repos '(("user/repo" "issues" "pr")
+                           ("user/muted" "none")))
+         (gh-radar-state-data
+          '(("user/repo" . (:owner "user" :name "repo"
+                                   :issues 2 :pr 1 :discussions 4))
+            ("user/muted" . (:owner "user" :name "muted"
+                                    :issues 5 :pr 5 :discussions 5))))
+         (buf (get-buffer-create "*gh-radar-test-dashboard*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (gh-radar-dashboard-mode)
+          (gh-radar-dashboard-render)
+          (let ((content (buffer-string)))
+            (should (string-match-p "2 open issues" content))
+            (should (string-match-p "1 open PRs" content))
+            (should-not (string-match-p "open discussions" content))
+            (should-not (string-match-p "4 discussions" content))
+            (should (string-match-p "tracking paused" content))))
+      (when (buffer-live-p buf)
+        (kill-buffer buf)))))
+
 (provide 'gh-radar-dashboard-test)
 ;;; gh-radar-dashboard-test.el ends here

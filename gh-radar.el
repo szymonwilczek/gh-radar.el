@@ -1,4 +1,4 @@
-;;; gh-radar.el --- GitHub issues and PRs radar -*- lexical-binding: t; -*-
+;;; gh-radar.el --- GitHub issues, PRs & discussions -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2026 Szymon Wilczek
 ;; Author: Szymon Wilczek <swilczek.lx@gmail.com>
@@ -9,8 +9,9 @@
 ;; License: GPL-3.0-or-later
 
 ;;; Commentary:
-;; Tracks open issue and pull request counts for specified GitHub repositories
-;; using the gh CLI and single-shot batched GraphQL queries.
+;; Tracks open issue, pull request, and discussion counts for specified
+;; GitHub repositories using the gh CLI and single-shot batched GraphQL
+;; queries.
 
 ;;; Code:
 
@@ -56,7 +57,7 @@
 
 ;;;###autoload
 (define-minor-mode gh-radar-mode
-  "Global minor mode to monitor GitHub issues and PRs in the background."
+  "Global minor mode to monitor GitHub activity in the background."
   :global t
   :group 'gh-radar
   (if gh-radar-mode
@@ -79,7 +80,7 @@
 
 ;;;###autoload
 (defun gh-radar-browse ()
-  "Select a monitored repository and open its issues or PRs in browser."
+  "Select a monitored repository and open its tracker page in browser."
   (interactive)
   (let ((repos (or (when (fboundp 'gh-radar-cache-get-repos)
                      (gh-radar-cache-get-repos))
@@ -90,7 +91,7 @@
     (let* ((repo-names (mapcar #'car repos))
            (repo (completing-read "Open in browser: " repo-names nil t))
            (target (completing-read (format "Open for %s: " repo)
-                                    '("issues" "pulls" "repo")
+                                    '("issues" "pulls" "discussions" "repo")
                                     nil t "issues"))
            (host (or gh-radar-github-host "github.com"))
            (url (cond
@@ -98,6 +99,8 @@
                   (format "https://%s/%s/issues" host repo))
                  ((string= target "pulls")
                   (format "https://%s/%s/pulls" host repo))
+                 ((string= target "discussions")
+                  (format "https://%s/%s/discussions" host repo))
                  (t (format "https://%s/%s" host repo)))))
       (browse-url url))))
 
